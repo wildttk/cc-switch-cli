@@ -142,18 +142,13 @@ pub fn anthropic_to_openai_with_reasoning_content(
                 messages.push(json!({"role": "system", "content": text}));
             }
         } else if let Some(arr) = system.as_array() {
-            // 多个 system message — preserve cache_control for compatible proxies
             for msg in arr {
                 if let Some(text) = msg.get("text").and_then(|t| t.as_str()) {
                     let text = strip_leading_anthropic_billing_header(text);
                     if text.is_empty() {
                         continue;
                     }
-                    let mut sys_msg = json!({"role": "system", "content": text});
-                    if let Some(cc) = msg.get("cache_control") {
-                        sys_msg["cache_control"] = cc.clone();
-                    }
-                    messages.push(sys_msg);
+                    messages.push(json!({"role": "system", "content": text}));
                 }
             }
         }
@@ -207,18 +202,14 @@ pub fn anthropic_to_openai_with_reasoning_content(
             .iter()
             .filter(|t| t.get("type").and_then(|v| v.as_str()) != Some("BatchTool"))
             .map(|t| {
-                let mut tool = json!({
+                json!({
                     "type": "function",
                     "function": {
                         "name": t.get("name").and_then(|n| n.as_str()).unwrap_or(""),
                         "description": t.get("description"),
                         "parameters": clean_schema(t.get("input_schema").cloned().unwrap_or(json!({})))
                     }
-                });
-                if let Some(cc) = t.get("cache_control") {
-                    tool["cache_control"] = cc.clone();
-                }
-                tool
+                })
             })
             .collect();
 
@@ -228,10 +219,46 @@ pub fn anthropic_to_openai_with_reasoning_content(
     }
 
     if let Some(v) = body.get("tool_choice") {
-        result["tool_choice"] = v.clone();
+        if let Some(tool_choice) = convert_tool_choice_to_openai(v) {
+            result["tool_choice"] = tool_choice;
+            if disables_parallel_tool_use(v) {
+                result["parallel_tool_calls"] = json!(false);
+            }
+        }
     }
 
     Ok(result)
+}
+
+fn disables_parallel_tool_use(value: &Value) -> bool {
+    value
+        .as_object()
+        .and_then(|obj| obj.get("disable_parallel_tool_use"))
+        .and_then(|value| value.as_bool())
+        == Some(true)
+}
+
+fn convert_tool_choice_to_openai(value: &Value) -> Option<Value> {
+    if value.is_null() {
+        return None;
+    }
+
+    if value.as_str().is_some() {
+        return Some(value.clone());
+    }
+
+    let obj = value.as_object()?;
+    match obj.get("type").and_then(|v| v.as_str()) {
+        Some("auto") => Some(json!("auto")),
+        Some("any") => Some(json!("required")),
+        Some("none") => Some(json!("none")),
+        Some("tool") => obj
+            .get("name")
+            .and_then(|name| name.as_str())
+            .map(|name| json!({"type": "function", "function": {"name": name}})),
+        Some("function") => Some(value.clone()),
+        _ => Some(value.clone()),
+    }
 }
 
 fn normalize_openai_system_messages(messages: &mut Vec<Value>) {
@@ -342,11 +369,7 @@ fn convert_message_to_openai(
             match block_type {
                 "text" => {
                     if let Some(text) = block.get("text").and_then(|t| t.as_str()) {
-                        let mut part = json!({"type": "text", "text": text});
-                        if let Some(cc) = block.get("cache_control") {
-                            part["cache_control"] = cc.clone();
-                        }
-                        content_parts.push(part);
+                        content_parts.push(json!({"type": "text", "text": text}));
                     }
                 }
                 "image" => {
@@ -413,17 +436,21 @@ fn convert_message_to_openai(
             if content_parts.is_empty() {
                 msg["content"] = Value::Null;
             } else if content_parts.len() == 1 {
-                // When cache_control is present, keep array format to preserve it
-                let has_cache_control = content_parts[0].get("cache_control").is_some();
-                if !has_cache_control {
-                    if let Some(text) = content_parts[0].get("text") {
-                        msg["content"] = text.clone();
-                    } else {
-                        msg["content"] = json!(content_parts);
-                    }
+                if let Some(text) = content_parts[0].get("text") {
+                    msg["content"] = text.clone();
                 } else {
                     msg["content"] = json!(content_parts);
                 }
+            } else if content_parts
+                .iter()
+                .all(|part| part.get("type").and_then(|v| v.as_str()) == Some("text"))
+            {
+                let text = content_parts
+                    .iter()
+                    .filter_map(|part| part.get("text").and_then(|v| v.as_str()))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                msg["content"] = json!(text);
             } else {
                 msg["content"] = json!(content_parts);
             }
@@ -777,7 +804,7 @@ mod tests {
     }
 
     #[test]
-    fn test_anthropic_to_openai_preserves_matching_system_cache_control_when_merging() {
+    fn test_anthropic_to_openai_drops_matching_system_cache_control_when_merging() {
         let input = json!({
             "model": "claude-3-sonnet",
             "max_tokens": 1024,
@@ -795,7 +822,7 @@ mod tests {
             result["messages"][0]["content"],
             "You are Claude Code.\nBe concise."
         );
-        assert_eq!(result["messages"][0]["cache_control"]["type"], "ephemeral");
+        assert!(result["messages"][0].get("cache_control").is_none());
         assert_eq!(result["messages"][1]["role"], "user");
     }
 
@@ -839,6 +866,87 @@ mod tests {
             "You are Claude Code.\nBe concise."
         );
         assert!(result["messages"][0].get("cache_control").is_none());
+    }
+
+    #[test]
+    fn test_anthropic_to_openai_maps_anthropic_tool_choice() {
+        let base = json!({
+            "model": "claude-3-opus",
+            "max_tokens": 1024,
+            "messages": [{"role": "user", "content": "Hello"}]
+        });
+
+        let mut auto = base.clone();
+        auto["tool_choice"] = json!({"type": "auto"});
+        assert_eq!(anthropic_to_openai(auto).unwrap()["tool_choice"], "auto");
+
+        let mut any = base.clone();
+        any["tool_choice"] = json!({"type": "any"});
+        assert_eq!(anthropic_to_openai(any).unwrap()["tool_choice"], "required");
+
+        let mut none = base.clone();
+        none["tool_choice"] = json!({"type": "none"});
+        assert_eq!(anthropic_to_openai(none).unwrap()["tool_choice"], "none");
+
+        let mut tool = base.clone();
+        tool["tool_choice"] = json!({"type": "tool", "name": "get_weather"});
+        let result = anthropic_to_openai(tool).unwrap();
+        assert_eq!(result["tool_choice"]["type"], "function");
+        assert_eq!(result["tool_choice"]["function"]["name"], "get_weather");
+
+        let mut native = base.clone();
+        native["tool_choice"] = json!({"type": "function", "function": {"name": "get_weather"}});
+        assert_eq!(
+            anthropic_to_openai(native).unwrap()["tool_choice"],
+            json!({"type": "function", "function": {"name": "get_weather"}})
+        );
+
+        let mut string = base.clone();
+        string["tool_choice"] = json!("auto");
+        assert_eq!(anthropic_to_openai(string).unwrap()["tool_choice"], "auto");
+
+        let mut null_choice = base.clone();
+        null_choice["tool_choice"] = Value::Null;
+        assert!(anthropic_to_openai(null_choice)
+            .unwrap()
+            .get("tool_choice")
+            .is_none());
+
+        let mut unknown = base;
+        unknown["tool_choice"] = json!({"type": "unsupported"});
+        assert_eq!(
+            anthropic_to_openai(unknown).unwrap()["tool_choice"],
+            json!({"type": "unsupported"})
+        );
+    }
+
+    #[test]
+    fn test_anthropic_to_openai_maps_disable_parallel_tool_use() {
+        let base = json!({
+            "model": "claude-3-opus",
+            "max_tokens": 1024,
+            "messages": [{"role": "user", "content": "Hello"}]
+        });
+
+        let mut auto = base.clone();
+        auto["tool_choice"] = json!({"type": "auto", "disable_parallel_tool_use": true});
+        let result = anthropic_to_openai(auto).unwrap();
+        assert_eq!(result["tool_choice"], "auto");
+        assert_eq!(result["parallel_tool_calls"], false);
+
+        let mut any = base.clone();
+        any["tool_choice"] = json!({"type": "any", "disable_parallel_tool_use": true});
+        let result = anthropic_to_openai(any).unwrap();
+        assert_eq!(result["tool_choice"], "required");
+        assert_eq!(result["parallel_tool_calls"], false);
+
+        let mut tool = base;
+        tool["tool_choice"] =
+            json!({"type": "tool", "name": "get_weather", "disable_parallel_tool_use": true});
+        let result = anthropic_to_openai(tool).unwrap();
+        assert_eq!(result["tool_choice"]["type"], "function");
+        assert_eq!(result["tool_choice"]["function"]["name"], "get_weather");
+        assert_eq!(result["parallel_tool_calls"], false);
     }
 
     #[test]
@@ -965,6 +1073,27 @@ mod tests {
     }
 
     #[test]
+    fn test_anthropic_to_openai_flattens_text_only_content_blocks() {
+        let input = json!({
+            "model": "moonshotai/kimi-k2.5",
+            "max_tokens": 1024,
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Caveat: local command output follows."},
+                    {"type": "text", "text": "Tell me the settings path."}
+                ]
+            }]
+        });
+
+        let result = anthropic_to_openai(input).unwrap();
+        assert_eq!(
+            result["messages"][0]["content"],
+            "Caveat: local command output follows.\nTell me the settings path."
+        );
+    }
+
+    #[test]
     fn test_openai_to_anthropic_simple() {
         let input = json!({
             "id": "chatcmpl-123",
@@ -1074,7 +1203,7 @@ mod tests {
     }
 
     #[test]
-    fn test_anthropic_to_openai_cache_control_preserved() {
+    fn test_anthropic_to_openai_drops_cache_control() {
         let input = json!({
             "model": "claude-3-opus",
             "max_tokens": 1024,
@@ -1096,19 +1225,9 @@ mod tests {
         });
 
         let result = anthropic_to_openai(input).unwrap();
-        // System message cache_control preserved
-        assert_eq!(result["messages"][0]["cache_control"]["type"], "ephemeral");
-        // Text block cache_control preserved
-        assert_eq!(
-            result["messages"][1]["content"][0]["cache_control"]["type"],
-            "ephemeral"
-        );
-        assert_eq!(
-            result["messages"][1]["content"][0]["cache_control"]["ttl"],
-            "5m"
-        );
-        // Tool cache_control preserved
-        assert_eq!(result["tools"][0]["cache_control"]["type"], "ephemeral");
+        assert!(result["messages"][0].get("cache_control").is_none());
+        assert_eq!(result["messages"][1]["content"], "Hello");
+        assert!(result["tools"][0].get("cache_control").is_none());
     }
 
     #[test]
