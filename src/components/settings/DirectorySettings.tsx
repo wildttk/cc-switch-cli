@@ -1,9 +1,17 @@
-import { useMemo } from "react";
-import { FolderSearch, Undo2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import { FolderSearch, Undo2, Plus, Pencil, Trash2, AlertTriangle } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
 import { useTranslation } from "react-i18next";
 import type { AppId } from "@/lib/api";
+import type { ConfigDirProfile } from "@/types";
 import type { ResolvedDirectories } from "@/hooks/useSettings";
 
 interface DirectorySettingsProps {
@@ -21,6 +29,13 @@ interface DirectorySettingsProps {
   onDirectoryChange: (app: AppId, value?: string) => void;
   onBrowseDirectory: (app: AppId) => Promise<void>;
   onResetDirectory: (app: AppId) => Promise<void>;
+  // Profile management
+  profiles?: ConfigDirProfile[];
+  activeProfileId?: string;
+  onCreateProfile?: (name: string) => Promise<ConfigDirProfile>;
+  onUpdateProfile?: (profile: ConfigDirProfile) => Promise<void>;
+  onDeleteProfile?: (id: string) => Promise<void>;
+  onSwitchProfile?: (id: string) => Promise<void>;
 }
 
 export function DirectorySettings({
@@ -38,8 +53,19 @@ export function DirectorySettings({
   onDirectoryChange,
   onBrowseDirectory,
   onResetDirectory,
+  profiles,
+  activeProfileId,
+  onCreateProfile,
+  onUpdateProfile,
+  onDeleteProfile,
+  onSwitchProfile,
 }: DirectorySettingsProps) {
   const { t } = useTranslation();
+  const [showCreateDialog, setShowCreateDialog] = useState(false);
+  const [createInput, setCreateInput] = useState("");
+  const [showRenameDialog, setShowRenameDialog] = useState(false);
+  const [renameInput, setRenameInput] = useState("");
+  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
 
   return (
     <div className="space-y-6">
@@ -90,6 +116,71 @@ export function DirectorySettings({
             {t("settings.configDirectoryDescription")}
           </p>
         </header>
+
+        {/* Profile 选择器 - 放在配置目录覆盖区块内，Claude Code 配置目录前面 */}
+        {profiles && profiles.length > 0 && (
+          <div className="rounded-lg border border-border/50 p-4">
+            <h4 className="mb-3 text-sm font-medium text-muted-foreground">
+              {t("settings.profile.sectionTitle")}
+            </h4>
+            <div className="flex gap-2">
+              <select
+                value={activeProfileId || ""}
+                onChange={(e) => {
+                  void onSwitchProfile?.(e.target.value);
+                }}
+                className="flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm"
+              >
+                {profiles.map((profile) => (
+                  <option key={profile.id} value={profile.id}>
+                    {profile.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeProfileId) {
+                    const profile = profiles.find((p) => p.id === activeProfileId);
+                    if (profile) {
+                      setRenameInput(profile.name);
+                      setShowRenameDialog(true);
+                    }
+                  }
+                }}
+                disabled={!activeProfileId}
+                className="inline-flex items-center gap-1.5 rounded-md border border-input bg-background px-3 py-2 text-sm hover:bg-accent disabled:opacity-50"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                {t("settings.profile.rename")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCreateInput("");
+                  setShowCreateDialog(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md border border-input bg-background px-3 py-2 text-sm hover:bg-accent"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t("settings.profile.create")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeProfileId && profiles && profiles.length > 1) {
+                    setShowDeleteDialog(true);
+                  }
+                }}
+                disabled={!activeProfileId || !profiles || profiles.length <= 1}
+                className="inline-flex items-center gap-1.5 rounded-md border border-input bg-background px-3 py-2 text-sm text-destructive hover:bg-destructive/10 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {t("settings.profile.delete")}
+              </button>
+            </div>
+          </div>
+        )}
 
         <DirectoryInput
           label={t("settings.claudeConfigDir")}
@@ -157,6 +248,116 @@ export function DirectorySettings({
           onReset={() => onResetDirectory("hermes")}
         />
       </section>
+
+      {/* Create Profile Dialog */}
+      <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Plus className="h-5 w-5" />
+              {t("settings.profile.createTitle")}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="py-4">
+            <Input
+              value={createInput}
+              onChange={(e) => setCreateInput(e.target.value)}
+              placeholder={t("settings.profile.namePlaceholder")}
+              className="text-sm"
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowCreateDialog(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button
+              onClick={() => {
+                if (createInput.trim() && onCreateProfile) {
+                  onCreateProfile(createInput.trim());
+                }
+                setShowCreateDialog(false);
+              }}
+              disabled={!createInput.trim()}
+            >
+              {t("common.create")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Rename Profile Dialog */}
+      <Dialog open={showRenameDialog} onOpenChange={setShowRenameDialog}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Pencil className="h-5 w-5" />
+              {t("settings.profile.renameTitle")}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="py-4">
+            <Input
+              value={renameInput}
+              onChange={(e) => setRenameInput(e.target.value)}
+              placeholder={t("settings.profile.namePlaceholder")}
+              className="text-sm"
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowRenameDialog(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button
+              onClick={() => {
+                if (renameInput.trim() && activeProfileId && onUpdateProfile) {
+                  const profile = profiles?.find((p) => p.id === activeProfileId);
+                  if (profile) {
+                    onUpdateProfile({ ...profile, name: renameInput.trim() });
+                  }
+                }
+                setShowRenameDialog(false);
+              }}
+              disabled={!renameInput.trim()}
+            >
+              {t("common.save")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Profile Dialog */}
+      <Dialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-destructive">
+              <AlertTriangle className="h-5 w-5" />
+              {t("settings.profile.deleteTitle")}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="py-4">
+            <div className="rounded-lg bg-destructive/10 p-4">
+              <p className="text-sm text-destructive">
+                {t("settings.profile.deleteConfirm")}
+              </p>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowDeleteDialog(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                if (activeProfileId) {
+                  onDeleteProfile?.(activeProfileId);
+                }
+                setShowDeleteDialog(false);
+              }}
+            >
+              {t("common.delete")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

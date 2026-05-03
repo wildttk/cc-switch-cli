@@ -7,6 +7,7 @@
     "add": "追加",
     "edit": "編集",
     "delete": "削除",
+    "create": "作成",
     "save": "保存",
     "saving": "保存中...",
     "cancel": "キャンセル",
@@ -566,6 +567,17 @@
           "ghostty": "Ghostty"
         }
       }
+    },
+    "profile": {
+      "sectionTitle": "環境プロファイル",
+      "createTitle": "プロファイル作成",
+      "renameTitle": "プロファイル名変更",
+      "deleteTitle": "プロファイル削除",
+      "deleteConfirm": "この環境プロファイルを削除しますか？この操作は取り消せません。",
+      "namePlaceholder": "プロファイル名を入力",
+      "create": "作成",
+      "rename": "名前変更",
+      "delete": "削除"
     },
     "configDirectoryOverride": "設定ディレクトリの上書き（詳細）",
     "configDirectoryDescription": "WSL などで Claude Code や Codex を使う場合、ここで設定ディレクトリを WSL 側に合わせるとデータを揃えられます。",

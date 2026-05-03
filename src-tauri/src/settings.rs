@@ -167,6 +167,26 @@ impl WebDavSyncSettings {
     }
 }
 
+/// 配置目录 Profile，包含一个环境的所有工具配置
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigDirProfile {
+    pub id: String,
+    pub name: String,
+    pub claude: Option<String>,
+    pub codex: Option<String>,
+    pub gemini: Option<String>,
+    pub opencode: Option<String>,
+    pub openclaw: Option<String>,
+    pub hermes: Option<String>,
+    pub current_provider_claude: Option<String>,
+    pub current_provider_codex: Option<String>,
+    pub current_provider_gemini: Option<String>,
+    pub current_provider_opencode: Option<String>,
+    pub current_provider_openclaw: Option<String>,
+    pub current_provider_hermes: Option<String>,
+}
+
 /// 应用设置结构
 ///
 /// 存储设备级别设置，保存在本地 `~/.cc-switch/settings.json`，不随数据库同步。
@@ -282,6 +302,12 @@ pub struct AppSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup_retain_count: Option<u32>,
 
+    // ===== 配置目录 Profile =====
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub config_dir_profiles: Vec<ConfigDirProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_config_dir_profile_id: Option<String>,
+
     // ===== 终端设置 =====
     /// 首选终端应用（可选，默认使用系统默认终端）
     /// - macOS: "terminal" | "iterm2" | "warp" | "alacritty" | "kitty" | "ghostty" | "wezterm" | "kaku"
@@ -337,6 +363,8 @@ impl Default for AppSettings {
             webdav_backup: None,
             backup_interval_hours: None,
             backup_retain_count: None,
+            config_dir_profiles: Vec::new(),
+            active_config_dir_profile_id: None,
             preferred_terminal: None,
         }
     }
@@ -418,6 +446,7 @@ impl AppSettings {
             match serde_json::from_str::<AppSettings>(&content) {
                 Ok(mut settings) => {
                     settings.normalize_paths();
+                    Self::migrate_legacy_fields_to_profile(&mut settings);
                     settings
                 }
                 Err(err) => {
@@ -432,6 +461,55 @@ impl AppSettings {
         } else {
             Self::default()
         }
+    }
+
+    /// Migrate legacy top-level config dir and current provider fields to a default profile.
+    /// Called during settings load when config_dir_profiles is empty but legacy fields exist.
+    fn migrate_legacy_fields_to_profile(settings: &mut AppSettings) {
+        // Only migrate when no profiles exist
+        if !settings.config_dir_profiles.is_empty() {
+            return;
+        }
+
+        // Only migrate when there's at least one legacy field with a value
+        let has_legacy_dirs = settings.claude_config_dir.is_some()
+            || settings.codex_config_dir.is_some()
+            || settings.gemini_config_dir.is_some()
+            || settings.opencode_config_dir.is_some()
+            || settings.openclaw_config_dir.is_some()
+            || settings.hermes_config_dir.is_some();
+        let has_legacy_providers = settings.current_provider_claude.is_some()
+            || settings.current_provider_codex.is_some()
+            || settings.current_provider_gemini.is_some()
+            || settings.current_provider_opencode.is_some()
+            || settings.current_provider_openclaw.is_some()
+            || settings.current_provider_hermes.is_some();
+
+        if !has_legacy_dirs && !has_legacy_providers {
+            return;
+        }
+
+        let profile = ConfigDirProfile {
+            id: "default".to_string(),
+            name: "Default".to_string(),
+            claude: settings.claude_config_dir.clone(),
+            codex: settings.codex_config_dir.clone(),
+            gemini: settings.gemini_config_dir.clone(),
+            opencode: settings.opencode_config_dir.clone(),
+            openclaw: settings.openclaw_config_dir.clone(),
+            hermes: settings.hermes_config_dir.clone(),
+            current_provider_claude: settings.current_provider_claude.clone(),
+            current_provider_codex: settings.current_provider_codex.clone(),
+            current_provider_gemini: settings.current_provider_gemini.clone(),
+            current_provider_opencode: settings.current_provider_opencode.clone(),
+            current_provider_openclaw: settings.current_provider_openclaw.clone(),
+            current_provider_hermes: settings.current_provider_hermes.clone(),
+        };
+
+        settings.config_dir_profiles.push(profile);
+        settings.active_config_dir_profile_id = Some("default".to_string());
+
+        log::info!("已将旧配置目录和供应商设置迁移到 '默认' Profile");
     }
 }
 
@@ -529,19 +607,20 @@ pub fn update_settings(mut new_settings: AppSettings) -> Result<(), AppError> {
 
 fn mutate_settings<F>(mutator: F) -> Result<(), AppError>
 where
-    F: FnOnce(&mut AppSettings),
+    F: FnOnce(&mut AppSettings) -> Result<(), AppError>,
 {
     let mut guard = settings_store().write().unwrap_or_else(|e| {
         log::warn!("设置锁已毒化，使用恢复值: {e}");
         e.into_inner()
     });
     let mut next = guard.clone();
-    mutator(&mut next);
+    mutator(&mut next)?;
     next.normalize_paths();
     save_settings_file(&next)?;
     *guard = next;
     Ok(())
 }
+
 
 /// 从文件重新加载设置到内存缓存
 /// 用于导入配置等场景，确保内存缓存与文件同步
@@ -557,6 +636,18 @@ pub fn reload_settings() -> Result<(), AppError> {
 
 pub fn get_claude_override_dir() -> Option<PathBuf> {
     let settings = settings_store().read().ok()?;
+    // Priority: active profile field > top-level field
+    if let Some(active_id) = &settings.active_config_dir_profile_id {
+        if let Some(profile) = settings
+            .config_dir_profiles
+            .iter()
+            .find(|p| &p.id == active_id)
+        {
+            if let Some(path) = &profile.claude {
+                return Some(resolve_override_path(path));
+            }
+        }
+    }
     settings
         .claude_config_dir
         .as_ref()
@@ -565,6 +656,18 @@ pub fn get_claude_override_dir() -> Option<PathBuf> {
 
 pub fn get_codex_override_dir() -> Option<PathBuf> {
     let settings = settings_store().read().ok()?;
+    // Priority: active profile field > top-level field
+    if let Some(active_id) = &settings.active_config_dir_profile_id {
+        if let Some(profile) = settings
+            .config_dir_profiles
+            .iter()
+            .find(|p| &p.id == active_id)
+        {
+            if let Some(path) = &profile.codex {
+                return Some(resolve_override_path(path));
+            }
+        }
+    }
     settings
         .codex_config_dir
         .as_ref()
@@ -573,6 +676,18 @@ pub fn get_codex_override_dir() -> Option<PathBuf> {
 
 pub fn get_gemini_override_dir() -> Option<PathBuf> {
     let settings = settings_store().read().ok()?;
+    // Priority: active profile field > top-level field
+    if let Some(active_id) = &settings.active_config_dir_profile_id {
+        if let Some(profile) = settings
+            .config_dir_profiles
+            .iter()
+            .find(|p| &p.id == active_id)
+        {
+            if let Some(path) = &profile.gemini {
+                return Some(resolve_override_path(path));
+            }
+        }
+    }
     settings
         .gemini_config_dir
         .as_ref()
@@ -581,6 +696,18 @@ pub fn get_gemini_override_dir() -> Option<PathBuf> {
 
 pub fn get_opencode_override_dir() -> Option<PathBuf> {
     let settings = settings_store().read().ok()?;
+    // Priority: active profile field > top-level field
+    if let Some(active_id) = &settings.active_config_dir_profile_id {
+        if let Some(profile) = settings
+            .config_dir_profiles
+            .iter()
+            .find(|p| &p.id == active_id)
+        {
+            if let Some(path) = &profile.opencode {
+                return Some(resolve_override_path(path));
+            }
+        }
+    }
     settings
         .opencode_config_dir
         .as_ref()
@@ -589,6 +716,18 @@ pub fn get_opencode_override_dir() -> Option<PathBuf> {
 
 pub fn get_openclaw_override_dir() -> Option<PathBuf> {
     let settings = settings_store().read().ok()?;
+    // Priority: active profile field > top-level field
+    if let Some(active_id) = &settings.active_config_dir_profile_id {
+        if let Some(profile) = settings
+            .config_dir_profiles
+            .iter()
+            .find(|p| &p.id == active_id)
+        {
+            if let Some(path) = &profile.openclaw {
+                return Some(resolve_override_path(path));
+            }
+        }
+    }
     settings
         .openclaw_config_dir
         .as_ref()
@@ -597,6 +736,18 @@ pub fn get_openclaw_override_dir() -> Option<PathBuf> {
 
 pub fn get_hermes_override_dir() -> Option<PathBuf> {
     let settings = settings_store().read().ok()?;
+    // Priority: active profile field > top-level field
+    if let Some(active_id) = &settings.active_config_dir_profile_id {
+        if let Some(profile) = settings
+            .config_dir_profiles
+            .iter()
+            .find(|p| &p.id == active_id)
+        {
+            if let Some(path) = &profile.hermes {
+                return Some(resolve_override_path(path));
+            }
+        }
+    }
     settings
         .hermes_config_dir
         .as_ref()
@@ -611,6 +762,27 @@ pub fn get_hermes_override_dir() -> Option<PathBuf> {
 /// 如果本地没有设置，调用者应该 fallback 到数据库的 `is_current` 字段。
 pub fn get_current_provider(app_type: &AppType) -> Option<String> {
     let settings = settings_store().read().ok()?;
+    // Priority: active profile fields > top-level fields
+    if let Some(active_id) = &settings.active_config_dir_profile_id {
+        if let Some(profile) = settings
+            .config_dir_profiles
+            .iter()
+            .find(|p| &p.id == active_id)
+        {
+            let value = match app_type {
+                AppType::Claude => &profile.current_provider_claude,
+                AppType::Codex => &profile.current_provider_codex,
+                AppType::Gemini => &profile.current_provider_gemini,
+                AppType::OpenCode => &profile.current_provider_opencode,
+                AppType::OpenClaw => &profile.current_provider_openclaw,
+                AppType::Hermes => &profile.current_provider_hermes,
+            };
+            if let Some(v) = value {
+                return Some(v.clone());
+            }
+        }
+    }
+    // Fallback to top-level fields for backward compatibility
     match app_type {
         AppType::Claude => settings.current_provider_claude.clone(),
         AppType::Codex => settings.current_provider_codex.clone(),
@@ -627,13 +799,37 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
 /// 传入 `None` 会清除当前供应商设置。
 pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), AppError> {
     let id_owned = id.map(|s| s.to_string());
-    mutate_settings(|settings| match app_type {
-        AppType::Claude => settings.current_provider_claude = id_owned.clone(),
-        AppType::Codex => settings.current_provider_codex = id_owned.clone(),
-        AppType::Gemini => settings.current_provider_gemini = id_owned.clone(),
-        AppType::OpenCode => settings.current_provider_opencode = id_owned.clone(),
-        AppType::OpenClaw => settings.current_provider_openclaw = id_owned.clone(),
-        AppType::Hermes => settings.current_provider_hermes = id_owned.clone(),
+    let cloned_app_type = app_type.clone();
+    let cloned_id = id_owned.clone();
+    mutate_settings(|settings| {
+        // If there's an active profile, update the profile's fields
+        if let Some(active_id) = &settings.active_config_dir_profile_id {
+            if let Some(profile) = settings
+                .config_dir_profiles
+                .iter_mut()
+                .find(|p| &p.id == active_id)
+            {
+                match cloned_app_type {
+                    AppType::Claude => profile.current_provider_claude = cloned_id.clone(),
+                    AppType::Codex => profile.current_provider_codex = cloned_id.clone(),
+                    AppType::Gemini => profile.current_provider_gemini = cloned_id.clone(),
+                    AppType::OpenCode => profile.current_provider_opencode = cloned_id.clone(),
+                    AppType::OpenClaw => profile.current_provider_openclaw = cloned_id.clone(),
+                    AppType::Hermes => profile.current_provider_hermes = cloned_id.clone(),
+                }
+                return Ok(());
+            }
+        }
+        // Fallback to top-level fields for backward compatibility
+        match cloned_app_type {
+            AppType::Claude => settings.current_provider_claude = cloned_id.clone(),
+            AppType::Codex => settings.current_provider_codex = cloned_id.clone(),
+            AppType::Gemini => settings.current_provider_gemini = cloned_id.clone(),
+            AppType::OpenCode => settings.current_provider_opencode = cloned_id.clone(),
+            AppType::OpenClaw => settings.current_provider_openclaw = cloned_id.clone(),
+            AppType::Hermes => settings.current_provider_hermes = cloned_id.clone(),
+        }
+        Ok(())
     })
 }
 
@@ -702,6 +898,7 @@ pub fn get_skill_storage_location() -> SkillStorageLocation {
 pub fn set_skill_storage_location(location: SkillStorageLocation) -> Result<(), AppError> {
     mutate_settings(|s| {
         s.skill_storage_location = location;
+        Ok(())
     })
 }
 
@@ -757,6 +954,7 @@ pub fn get_webdav_sync_settings() -> Option<WebDavSyncSettings> {
 pub fn set_webdav_sync_settings(settings: Option<WebDavSyncSettings>) -> Result<(), AppError> {
     mutate_settings(|current| {
         current.webdav_sync = settings;
+        Ok(())
     })
 }
 
@@ -766,5 +964,220 @@ pub fn update_webdav_sync_status(status: WebDavSyncStatus) -> Result<(), AppErro
         if let Some(sync) = current.webdav_sync.as_mut() {
             sync.status = status;
         }
+        Ok(())
     })
+}
+
+// ===== ConfigDirProfile 管理函数 =====
+
+/// 获取当前激活的 Profile
+pub fn get_active_config_dir_profile() -> Option<ConfigDirProfile> {
+    let settings = settings_store().read().ok()?;
+    let active_id = settings.active_config_dir_profile_id.as_ref()?;
+    settings
+        .config_dir_profiles
+        .iter()
+        .find(|p| &p.id == active_id)
+        .cloned()
+}
+
+/// 按 ID 获取 Profile
+pub fn get_config_dir_profile(id: &str) -> Option<ConfigDirProfile> {
+    let settings = settings_store().read().ok()?;
+    settings
+        .config_dir_profiles
+        .iter()
+        .find(|p| p.id == id)
+        .cloned()
+}
+
+/// 获取所有 Profile
+pub fn get_all_config_dir_profiles() -> Vec<ConfigDirProfile> {
+    settings_store()
+        .read()
+        .ok()
+        .map(|s| s.config_dir_profiles.clone())
+        .unwrap_or_default()
+}
+
+/// 创建或更新 Profile
+pub fn upsert_config_dir_profile(profile: ConfigDirProfile) -> Result<(), AppError> {
+    mutate_settings(|settings| {
+        if let Some(existing) = settings
+            .config_dir_profiles
+            .iter_mut()
+            .find(|p| p.id == profile.id)
+        {
+            *existing = profile;
+        } else {
+            settings.config_dir_profiles.push(profile);
+        }
+        Ok(())
+    })
+}
+
+/// 删除 Profile
+pub fn delete_config_dir_profile(id: &str) -> Result<(), AppError> {
+    mutate_settings(|settings| {
+        settings.config_dir_profiles.retain(|p| p.id != id);
+        if settings.active_config_dir_profile_id.as_deref() == Some(id) {
+            settings.active_config_dir_profile_id = settings
+                .config_dir_profiles
+                .first()
+                .map(|p| p.id.clone());
+        }
+        Ok(())
+    })
+}
+
+/// 切换激活的 Profile（检查在写锁内部进行，避免 TOCTOU）
+pub fn set_active_config_dir_profile(id: &str) -> Result<(), AppError> {
+    let id = id.to_string();
+    mutate_settings(|settings| {
+        if !settings.config_dir_profiles.iter().any(|p| p.id == id) {
+            return Err(AppError::Message(format!("Profile {} 不存在", id)));
+        }
+        settings.active_config_dir_profile_id = Some(id);
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_test_profile(id: &str) -> ConfigDirProfile {
+        ConfigDirProfile {
+            id: id.to_string(),
+            name: format!("Profile {}", id),
+            claude: None,
+            codex: None,
+            gemini: None,
+            opencode: None,
+            openclaw: None,
+            hermes: None,
+            current_provider_claude: None,
+            current_provider_codex: None,
+            current_provider_gemini: None,
+            current_provider_opencode: None,
+            current_provider_openclaw: None,
+            current_provider_hermes: None,
+        }
+    }
+
+    #[test]
+    fn test_profile_struct_has_all_fields() {
+        let p = make_test_profile("test");
+        assert_eq!(p.id, "test");
+        assert_eq!(p.name, "Profile test");
+        assert!(p.claude.is_none());
+        assert!(p.current_provider_claude.is_none());
+    }
+
+    #[test]
+    fn test_profile_serialization() {
+        let p = make_test_profile("win");
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(json.contains("currentProviderClaude"));
+        assert!(json.contains("win"));
+    }
+
+    #[test]
+    fn test_app_settings_has_profile_fields() {
+        let s = AppSettings::default();
+        assert!(s.config_dir_profiles.is_empty());
+        assert!(s.active_config_dir_profile_id.is_none());
+    }
+
+    #[test]
+    fn test_get_current_provider_fallbacks_to_top_level() {
+        // Without any profiles, get_current_provider should fallback to
+        // the top-level field (whatever its current value is).
+        // Verify the fallback path is taken by checking that the result
+        // matches the top-level field, not a profile field.
+        let settings = get_settings();
+        // If there's no active profile, we're guaranteed to use the top-level fallback path
+        if settings.active_config_dir_profile_id.is_none()
+            || settings
+                .config_dir_profiles
+                .iter()
+                .find(|p| Some(&p.id) == settings.active_config_dir_profile_id.as_ref())
+                .is_none()
+        {
+            let result = get_current_provider(&AppType::Claude);
+            assert_eq!(result, settings.current_provider_claude);
+        }
+    }
+
+    #[test]
+    fn test_migrate_legacy_fields_creates_default_profile() {
+        let mut s = AppSettings::default();
+        s.claude_config_dir = Some("/path/to/.claude".to_string());
+        s.current_provider_claude = Some("provider-1".to_string());
+        assert!(s.config_dir_profiles.is_empty());
+
+        AppSettings::migrate_legacy_fields_to_profile(&mut s);
+
+        assert_eq!(s.config_dir_profiles.len(), 1);
+        assert_eq!(s.config_dir_profiles[0].id, "default");
+        assert_eq!(s.config_dir_profiles[0].claude, Some("/path/to/.claude".to_string()));
+        assert_eq!(s.config_dir_profiles[0].current_provider_claude, Some("provider-1".to_string()));
+        assert_eq!(s.active_config_dir_profile_id, Some("default".to_string()));
+    }
+
+    #[test]
+    fn test_migrate_skips_when_profiles_exist() {
+        let mut s = AppSettings::default();
+        s.claude_config_dir = Some("/path/to/.claude".to_string());
+        // Pre-existing profile
+        s.config_dir_profiles.push(ConfigDirProfile {
+            id: "existing".to_string(),
+            name: "Existing".to_string(),
+            claude: None,
+            codex: None,
+            gemini: None,
+            opencode: None,
+            openclaw: None,
+            hermes: None,
+            current_provider_claude: None,
+            current_provider_codex: None,
+            current_provider_gemini: None,
+            current_provider_opencode: None,
+            current_provider_openclaw: None,
+            current_provider_hermes: None,
+        });
+        assert_eq!(s.config_dir_profiles.len(), 1);
+
+        AppSettings::migrate_legacy_fields_to_profile(&mut s);
+
+        // Should NOT create another profile
+        assert_eq!(s.config_dir_profiles.len(), 1);
+    }
+
+    #[test]
+    fn test_migrate_includes_current_provider_fields() {
+        let mut s = AppSettings::default();
+        s.current_provider_gemini = Some("gemini-provider-xyz".to_string());
+        assert!(s.config_dir_profiles.is_empty());
+
+        AppSettings::migrate_legacy_fields_to_profile(&mut s);
+
+        assert_eq!(s.config_dir_profiles.len(), 1);
+        assert_eq!(
+            s.config_dir_profiles[0].current_provider_gemini,
+            Some("gemini-provider-xyz".to_string())
+        );
+    }
+
+    #[test]
+    fn test_migrate_empty_settings_does_nothing() {
+        let mut s = AppSettings::default();
+        assert!(s.config_dir_profiles.is_empty());
+
+        AppSettings::migrate_legacy_fields_to_profile(&mut s);
+
+        // No legacy fields, so no migration
+        assert!(s.config_dir_profiles.is_empty());
+        assert!(s.active_config_dir_profile_id.is_none());
+    }
 }

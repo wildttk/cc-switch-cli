@@ -82,6 +82,13 @@ export function SettingsPage({
     autoSaveSettings,
     requiresRestart,
     acknowledgeRestart,
+    profiles,
+    activeProfileId,
+    getActiveProfileDirectoryValues,
+    createProfile,
+    updateProfile,
+    deleteProfile,
+    switchProfile,
   } = useSettings();
 
   const {
@@ -312,15 +319,21 @@ export function SettingsPage({
                             onAppConfigChange={updateAppConfigDir}
                             onBrowseAppConfig={browseAppConfigDir}
                             onResetAppConfig={resetAppConfigDir}
-                            claudeDir={settings.claudeConfigDir}
-                            codexDir={settings.codexConfigDir}
-                            geminiDir={settings.geminiConfigDir}
-                            opencodeDir={settings.opencodeConfigDir}
-                            openclawDir={settings.openclawConfigDir}
-                            hermesDir={settings.hermesConfigDir}
+                            claudeDir={getActiveProfileDirectoryValues()?.claude ?? settings.claudeConfigDir}
+                            codexDir={getActiveProfileDirectoryValues()?.codex ?? settings.codexConfigDir}
+                            geminiDir={getActiveProfileDirectoryValues()?.gemini ?? settings.geminiConfigDir}
+                            opencodeDir={getActiveProfileDirectoryValues()?.opencode ?? settings.opencodeConfigDir}
+                            openclawDir={getActiveProfileDirectoryValues()?.openclaw ?? settings.openclawConfigDir}
+                            hermesDir={getActiveProfileDirectoryValues()?.hermes ?? settings.hermesConfigDir}
                             onDirectoryChange={updateDirectory}
                             onBrowseDirectory={browseDirectory}
                             onResetDirectory={resetDirectory}
+                            profiles={profiles}
+                            activeProfileId={activeProfileId}
+                            onCreateProfile={createProfile}
+                            onUpdateProfile={updateProfile}
+                            onDeleteProfile={deleteProfile}
+                            onSwitchProfile={switchProfile}
                           />
                         </AccordionContent>
                       </AccordionItem>

@@ -7,6 +7,7 @@
     "add": "Add",
     "edit": "Edit",
     "delete": "Delete",
+    "create": "Create",
     "save": "Save",
     "saving": "Saving...",
     "cancel": "Cancel",
@@ -96,6 +97,13 @@
     "windowMaximize": "Maximize window",
     "windowRestore": "Restore window",
     "windowClose": "Close window"
+  },
+  "profileSwitcher": {
+    "title": "Environment Profile",
+    "manage": "Manage Profiles",
+    "noProfile": "Default",
+    "switchSuccess": "Switched to {{name}}",
+    "switchFailed": "Failed to switch profile"
   },
   "provider": {
     "tabProvider": "Provider",
@@ -566,6 +574,17 @@
           "ghostty": "Ghostty"
         }
       }
+    },
+    "profile": {
+      "sectionTitle": "Environment Profile",
+      "createTitle": "Create Profile",
+      "renameTitle": "Rename Profile",
+      "deleteTitle": "Delete Profile",
+      "deleteConfirm": "Are you sure you want to delete this environment profile? This action cannot be undone.",
+      "namePlaceholder": "Enter profile name",
+      "create": "Create",
+      "rename": "Rename",
+      "delete": "Delete"
     },
     "configDirectoryOverride": "Configuration Directory Override (Advanced)",
     "configDirectoryDescription": "When using Claude Code or Codex in environments like WSL, you can manually specify the configuration directory to the one in WSL to keep provider data consistent with the main environment.",
