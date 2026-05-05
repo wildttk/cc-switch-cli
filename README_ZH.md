@@ -185,6 +185,7 @@ Claude Code / Codex / Gemini 官方渠道低至 3.8 / 0.2 / 0.9 折，充值更�
 
 ### 系统与平台
 
+- **远程管理** — 内置 HTTP 服务器，提供 Web UI 和 REST API，可在局域网内任何设备上切换供应商
 - **云同步** — 自定义配置目录（Dropbox、OneDrive、iCloud、坚果云、NAS）及 WebDAV 服务器同步
 - **Deep Link** (`ccswitch://`) — 通过 URL 一键导入供应商、MCP 服务器、提示词和技能
 - 深色 / 浅色 / 跟随系统主题、开机自启、自动更新、原子写入、自动备份、国际化（中/英/日）
@@ -269,6 +270,24 @@ CC Switch macOS 版本已通过 Apple 代码签名和公证，可直接下载安
 - **会话**：点击"Sessions" → 浏览和搜索和恢复全部应用对话历史
 
 > **注意**：首次启动可以手动导入现有 CLI 工具配置作为默认供应商。
+
+### 远程管理
+
+从局域网内任何浏览器控制 CC Switch。
+
+1. **启用**：设置 → 远程管理 → 打开**启用**开关
+2. **访问**：在浏览器中打开 `http://localhost:4000`（默认端口，可在设置中修改）
+3. **Tailscale**：可选开启 Tailscale，实现外网访问
+
+**API 接口** (`http://localhost:4000/api/`)
+
+| 方法 | 接口 | 说明 |
+|------|------|------|
+| GET | `/health` | 服务器状态 |
+| GET | `/providers` | 获取所有供应商列表 |
+| GET | `/current` | 获取当前激活的供应商 |
+| POST | `/switch` | 切换供应商（请求体：`{ provider_id }`）|
+| GET | `/events` | SSE 实时更新流 |
 
 ## 下载安装
 

@@ -410,7 +410,16 @@ fn handle_auto_click(app: &tauri::AppHandle, app_type: &AppType) -> Result<(), A
         if let Err(e) = app.emit("provider-switched", event_data) {
             log::error!("发射 provider-switched 事件失败: {e}");
         }
+
+        // 广播给远程浏览器（SSE）
+        let app = app.clone();
+        let app_type_str = app_type_str.to_string();
+        let p1_provider_id = p1_provider_id.clone();
+        tauri::async_runtime::spawn(async move {
+            crate::remote::broadcast_provider_switch(&app, &app_type_str, &p1_provider_id).await;
+        });
     }
+
     Ok(())
 }
 
@@ -431,6 +440,7 @@ fn handle_provider_click(
 
         // 切换供应商
         crate::commands::switch_provider(
+            app.clone(),
             app_state.clone(),
             app_type_str.to_string(),
             provider_id.to_string(),
@@ -458,7 +468,10 @@ fn handle_provider_click(
         if let Err(e) = app.emit("provider-switched", event_data) {
             log::error!("发射 provider-switched 事件失败: {e}");
         }
+
+        // Note: SSE broadcast is already handled inside commands::switch_provider
     }
+
     Ok(())
 }
 
