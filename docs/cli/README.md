@@ -4,6 +4,8 @@
 
 It works against the same local CC Switch database and generated config files as the desktop app, but it does not require the GUI process to be running.
 
+For downstream maintenance and release workflow notes, see [CLI Development Notes](DEVELOPMENT.md).
+
 ## Command Summary
 
 ```text
