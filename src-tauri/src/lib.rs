@@ -3,6 +3,7 @@ mod app_store;
 mod auto_launch;
 mod claude_mcp;
 mod claude_plugin;
+mod cli_template;
 mod codex_config;
 mod commands;
 mod config;
@@ -34,10 +35,20 @@ mod tray;
 mod usage_script;
 
 pub use app_config::{AppType, InstalledSkill, McpApps, McpServer, MultiAppConfig, SkillApps};
-pub use codex_config::{get_codex_auth_path, get_codex_config_path, write_codex_live_atomic};
+pub use cli_template::{
+    export_provider_template, merge_template_provider, parse_template_str, starter_template,
+    supported_template_app, validate_template_document, validate_template_payload,
+    TemplateDocument, TemplateProvider, CLI_TEMPLATE_VERSION,
+};
+pub use codex_config::{
+    get_codex_auth_path, get_codex_config_dir, get_codex_config_path, write_codex_live_atomic,
+};
 pub use commands::open_provider_terminal;
 pub use commands::*;
-pub use config::{get_claude_mcp_path, get_claude_settings_path, read_json_file};
+pub use config::{
+    get_app_config_dir, get_claude_config_dir, get_claude_mcp_path, get_claude_settings_path,
+    get_home_dir, read_json_file,
+};
 pub use database::Database;
 pub use deeplink::{import_provider_from_deeplink, parse_deeplink_url, DeepLinkImportRequest};
 pub use error::AppError;

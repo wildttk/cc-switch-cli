@@ -156,7 +156,7 @@ Modern AI-powered coding relies on CLI tools like Claude Code, Codex, Gemini CLI
 
 ## Features
 
-[Full Changelog](CHANGELOG.md) | [Release Notes](docs/release-notes/v3.12.3-en.md)
+[Full Changelog](CHANGELOG.md) | [Release Notes](docs/release-notes/v3.12.3-en.md) | [CLI Docs](docs/cli/README.md)
 
 ### Provider Management
 
@@ -360,6 +360,8 @@ Download the latest Linux build from the [Releases](../../releases) page:
 - **SessionManager**: Conversation history browsing across all supported apps
 - **ConfigService**: Config import/export, backup rotation
 - **SpeedtestService**: API endpoint latency measurement
+
+For a deeper developer-facing write-up, see [docs/architecture.md](docs/architecture.md).
 
 </details>
 

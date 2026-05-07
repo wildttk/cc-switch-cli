@@ -1041,6 +1041,34 @@ impl ProviderService {
         Ok(true)
     }
 
+    /// Prepare a provider for storage without persisting or switching it.
+    pub fn prepare_for_storage(
+        state: &AppState,
+        app_type: AppType,
+        provider: Provider,
+    ) -> Result<Provider, AppError> {
+        let mut provider = provider;
+        Self::normalize_provider_if_claude(&app_type, &mut provider);
+        Self::validate_provider_settings(&app_type, &provider)?;
+        normalize_provider_common_config_for_storage(state.db.as_ref(), &app_type, &mut provider)?;
+
+        if app_type.is_additive_mode() {
+            Self::set_provider_live_config_managed(&mut provider, true);
+        }
+
+        Ok(provider)
+    }
+
+    /// Save a provider into the database without switching current live config.
+    pub fn upsert_without_switch(
+        state: &AppState,
+        app_type: AppType,
+        provider: Provider,
+    ) -> Result<(), AppError> {
+        let provider = Self::prepare_for_storage(state, app_type.clone(), provider)?;
+        state.db.save_provider(app_type.as_str(), &provider)
+    }
+
     /// Update a provider
     pub fn update(
         state: &AppState,
